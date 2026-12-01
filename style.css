@@ -107,6 +107,9 @@ html,body{max-width:100%;overflow-x:clip}
 .cd-picker{display:inline-flex;align-items:center;gap:9px;margin-top:5px}
 .cd-picker small{margin:0;min-width:25px;text-align:center}
 .cd-arrow{display:grid;place-items:center;border:1px solid var(--line);background:var(--soft);color:var(--dark);width:31px;height:29px;border-radius:8px;font-size:22px;font-weight:700;line-height:1}
+.recommend-info .recommend-note{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.4;font-weight:600}
+.recommend-info .recommend-note.best{color:#40805a}
+.recommend-info .recommend-note.less{color:#946319}
 .finish-outfit{margin-top:14px}
 .outfit-done{
   margin-top:12px;
