@@ -8,7 +8,9 @@ span.pill{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellips
 @media(min-width:650px){.modal-wrap{align-items:center}.modal{border-radius:18px;padding:22px;max-height:90dvh}.form-footer{bottom:-22px}}
 
 /* Lemari v1.0.4 - UI fixes */
-html,body{max-width:100%;overflow-x:clip}
+html,body{max-width:100%;overflow-x:clip;touch-action:manipulation}
+*{touch-action:manipulation}
+input,select,textarea{font-size:16px}
 .app-shell,.main-content{min-width:0;max-width:100%}
 .stats{margin-bottom:20px}
 .ui-icon{display:inline-block;width:15px;height:15px;flex-shrink:0;vertical-align:middle}
