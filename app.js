@@ -99,6 +99,236 @@ document.addEventListener('click',e=>{
 });
 function lastWorn(i){return state.wears.filter(w=>w.itemId===i.id).map(w=>w.date).sort().at(-1)||null}
 function yesterday(){const d=new Date();d.setDate(d.getDate()-1);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
+
+// ===== PLAN OUTFIT / PRESET =====
+
+function tomorrow(){
+  const d=new Date();
+  d.setDate(d.getDate()+1);
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+
+function presetPreviousDate(date){
+  const [y,m,d]=date.split('-').map(Number);
+  const prev=new Date(y,m-1,d-1);
+  return `${prev.getFullYear()}-${String(prev.getMonth()+1).padStart(2,'0')}-${String(prev.getDate()).padStart(2,'0')}`;
+}
+
+function presetIds(date){
+  const ids=state.outfitPresets?.[date];
+  return Array.isArray(ids)?[...new Set(ids)]:[];
+}
+
+function presetAvailable(i,date){
+  return !!i&&
+    i.status==='ready'&&
+    count(i)<limit(i)&&
+    !state.wears.some(w=>w.itemId===i.id&&(w.date===date||w.date===presetPreviousDate(date)));
+}
+
+function presetUnavailableReason(i,date){
+  if(!i)return 'Pakaian sudah dihapus';
+  if(i.status!=='ready')return STATUSES[i.status]||'Tidak tersedia';
+  if(count(i)>=limit(i))return 'Sudah mencapai batas pakai';
+  if(state.wears.some(w=>w.itemId===i.id&&w.date===date))return 'Sudah dipakai pada tanggal ini';
+  if(state.wears.some(w=>w.itemId===i.id&&w.date===presetPreviousDate(date)))return 'Dipakai sehari sebelumnya';
+  return '';
+}
+
+function presetCandidates(date){
+  return state.items.filter(i=>presetAvailable(i,date)).sort((a,b)=>
+    CATS.indexOf(a.category)-CATS.indexOf(b.category)||
+    count(a)-count(b)||
+    (lastWorn(a)||'').localeCompare(lastWorn(b)||'')||
+    a.name.localeCompare(b.name,'id')
+  );
+}
+
+function presetCard(date){
+  const today=date===localDate();
+  const ids=presetIds(date);
+  if(today&&(!ids.length||state.outfitCompletedDate===date))return '';
+
+  const available=presetCandidates(date);
+  const unavailable=ids.filter(id=>!presetAvailable(state.items.find(i=>i.id===id),date));
+  const rows=ids.map(id=>{
+    const i=state.items.find(x=>x.id===id);
+    if(!i)return `<div class="recommendation-empty"><span>Item terhapus</span><small>Tidak tersedia</small></div>`;
+    const valid=presetAvailable(i,date);
+    return `<div class="recommendation-row">
+      ${thumb(i,'recommend-thumb')}
+      <div class="recommend-info">
+        <strong>${esc(i.name)}</strong>
+        <small>${esc(i.category)} · ${count(i)}/${limit(i)}x</small>
+        <small>${valid?'Siap digunakan':esc(presetUnavailableReason(i,date))}</small>
+      </div>
+      <span class="pill ${valid?'good':'warning'}">${valid?'Siap':'Cek ulang'}</span>
+    </div>`;
+  }).join('');
+
+  return `<div class="card outfit-preset">
+    <div class="section-head" style="margin:0 0 8px">
+      <h2>${today?'Outfit hari ini (Preset)':'Plan outfit besok'}</h2>
+      <span class="pill ${ids.length&&!unavailable.length?'good':unavailable.length?'warning':''}">${unavailable.length?'Perlu dicek':ids.length?'Tersimpan':'Belum diatur'}</span>
+    </div>
+    <p class="hint">${niceDate(date)} · ${available.length} pakaian tersedia</p>
+    ${ids.length?rows:`<p class="hint">Siapkan pakaian untuk besok tanpa mencatatnya sebagai pemakaian hari ini.</p>`}
+    ${unavailable.length?`<div class="alert">${unavailable.length} pilihan tidak tersedia. Edit preset sebelum digunakan.</div>`:''}
+    ${ids.length?`<p class="hint">${ids.length} pakaian dalam preset. Belum otomatis dihitung sebagai pemakaian.</p>`:''}
+    ${today?`<button type="button" class="button primary fill" data-preset-use="${date}" ${unavailable.length?'disabled':''}>${icon('check')}<span>Pakai preset hari ini</span></button>`:''}
+    <div class="button-row" style="margin-top:10px">
+      <button type="button" class="button ${today?'soft':'primary'}" data-preset-edit="${date}">
+        ${icon('shirt')}<span>${ids.length?'Edit preset':'Buat preset besok'}</span>
+      </button>
+      ${ids.length?`<button type="button" class="button danger" data-preset-delete="${date}">Hapus preset</button>`:''}
+    </div>
+  </div>`;
+}
+
+function outfitPresetCards(){
+  return presetCard(localDate())+presetCard(tomorrow());
+}
+
+function openPresetModal(date){
+  if(date!==localDate()&&date!==tomorrow())return toast('Tanggal preset sudah berubah.');
+  if(date===localDate()&&state.outfitCompletedDate===date)return toast('Outfit hari ini sudah selesai.');
+
+  const candidates=presetCandidates(date);
+  const selected=new Set(presetIds(date));
+  const categories=CATS.filter(c=>candidates.some(i=>i.category===c));
+
+  openModal(date===localDate()?'Edit preset hari ini':'Plan outfit besok',`
+    <div class="notice">
+      <strong>${niceDate(date)}</strong><br>
+      ${candidates.length} pakaian tersedia untuk dipilih.
+    </div>
+    <p class="hint">Pilih pakaian yang ingin disiapkan. Preset tidak menambah jumlah pemakaian atau riwayat.</p>
+    <div id="preset-items">
+      ${categories.length?categories.map(c=>{
+        const items=candidates.filter(i=>i.category===c);
+        return `<div class="group-title">${esc(c)} · ${items.length} tersedia</div>
+          ${items.map(i=>`<label class="checkbox-row">
+            <input type="checkbox" data-preset-item="${esc(i.id)}" ${selected.has(i.id)?'checked':''}>
+            ${thumb(i,'mini-thumb')}
+            <span class="content">
+              <strong>${esc(i.name)}</strong>
+              <small>${count(i)}/${limit(i)}x · Sisa ${left(i)}x pakai</small>
+              <small>${lastWorn(i)?'Terakhir: '+niceDate(lastWorn(i)):'Belum pernah dipakai'}</small>
+            </span>
+            ${items[0].id===i.id?'<span class="pill good side">Pilihan</span>':''}
+          </label>`).join('')}`;
+      }).join(''):empty('Belum ada pakaian tersedia','Cek stok, batas pemakaian, dan status laundry.')}
+    </div>
+    <div class="form-footer">
+      <button type="button" class="button primary" id="save-preset" ${candidates.length?'':'disabled'}>Simpan preset</button>
+      <button type="button" class="button" data-close>Tutup</button>
+    </div>
+  `);
+
+  document.querySelectorAll('[data-preset-item]').forEach(input=>{
+    input.addEventListener('change',()=>{
+      if(input.checked){
+        const item=state.items.find(i=>i.id===input.dataset.presetItem);
+        if(!item)return;
+        document.querySelectorAll('[data-preset-item]').forEach(other=>{
+          if(other===input)return;
+          const otherItem=state.items.find(i=>i.id===other.dataset.presetItem);
+          if(otherItem?.category===item.category)other.checked=false;
+        });
+      }
+      const total=document.querySelectorAll('[data-preset-item]:checked').length;
+      $('#save-preset').textContent=total?`Simpan preset (${total})`:'Simpan preset';
+    });
+  });
+
+  $('#save-preset').addEventListener('click',()=>{
+    if(date!==localDate()&&date!==tomorrow()){
+      closeModal();
+      render();
+      return toast('Tanggal sudah berubah. Buka kembali menu preset.');
+    }
+
+    if(date===localDate()&&state.outfitCompletedDate===date){
+      closeModal();
+      render();
+      return toast('Outfit hari ini sudah selesai.');
+    }
+
+    const ids=[...document.querySelectorAll('[data-preset-item]:checked')].map(x=>x.dataset.presetItem);
+    if(!ids.length)return toast('Pilih minimal satu pakaian.');
+
+    if(ids.some(id=>!presetAvailable(state.items.find(i=>i.id===id),date))){
+      return toast('Stok berubah. Buka kembali preset untuk memilih ulang.');
+    }
+
+    state.outfitPresets=state.outfitPresets||{};
+
+    for(const oldDate of Object.keys(state.outfitPresets)){
+      if(oldDate<localDate())delete state.outfitPresets[oldDate];
+    }
+
+    state.outfitPresets[date]=ids;
+    closeModal();
+    commit(`Preset ${niceDate(date)} disimpan (${ids.length} pakaian)`);
+  });
+}
+
+function deleteOutfitPreset(date){
+  if(!presetIds(date).length)return;
+  if(!confirm(`Hapus preset outfit untuk ${niceDate(date)}?`))return;
+  delete state.outfitPresets[date];
+  commit('Preset outfit dihapus');
+}
+
+function useOutfitPreset(date){
+  if(date!==localDate())return toast('Preset hanya bisa digunakan pada tanggal yang direncanakan.');
+  if(state.outfitCompletedDate===date)return toast('Outfit hari ini sudah selesai.');
+
+  const ids=presetIds(date);
+  if(!ids.length)return toast('Belum ada preset outfit.');
+
+  if(ids.some(id=>!presetAvailable(state.items.find(i=>i.id===id),date))){
+    render();
+    return toast('Ada pakaian yang tidak tersedia. Edit preset terlebih dahulu.');
+  }
+
+  if(!confirm(`Catat ${ids.length} pakaian dari preset sebagai outfit hari ini?`))return;
+
+  const previousSelection=new Set(recommendationSelected);
+  recommendationSelected=new Set(ids);
+
+  finishRecommendedOutfit();
+
+  if(state.outfitCompletedDate!==date){
+    recommendationSelected=previousSelection;
+    return;
+  }
+
+  delete state.outfitPresets[date];
+  save();
+  render();
+}
+
+document.addEventListener('click',e=>{
+  const edit=e.target.closest('[data-preset-edit]');
+  if(edit){
+    openPresetModal(edit.dataset.presetEdit);
+    return;
+  }
+
+  const remove=e.target.closest('[data-preset-delete]');
+  if(remove){
+    deleteOutfitPreset(remove.dataset.presetDelete);
+    return;
+  }
+
+  const use=e.target.closest('[data-preset-use]');
+  if(use){
+    useOutfitPreset(use.dataset.presetUse);
+  }
+});
+
+// ===== END PLAN OUTFIT / PRESET =====
 function recommend(category){return recommendationCandidates(category)[0]||null}
 function decorateWearModal(){const root=$('#wear-items');if(!root)return;const picks=new Set(CATS.map(c=>recommend(c)?.id).filter(Boolean));const rows=[...root.querySelectorAll('.checkbox-row')];rows.sort((a,b)=>{const ia=state.items.find(i=>i.id===a.querySelector('[data-wear]')?.dataset.wear),ib=state.items.find(i=>i.id===b.querySelector('[data-wear]')?.dataset.wear);if(!ia||!ib)return 0;return CATS.indexOf(ia.category)-CATS.indexOf(ib.category)||Number(picks.has(ib.id))-Number(picks.has(ia.id))||(lastWorn(ia)||'').localeCompare(lastWorn(ib)||'')});rows.forEach(row=>{const i=state.items.find(x=>x.id===row.querySelector('[data-wear]')?.dataset.wear);if(!i)return;const small=row.querySelector('small');if(small)small.textContent+=` · Terakhir: ${lastWorn(i)?niceDate(lastWorn(i)):'belum pernah'}`;if(picks.has(i.id)){const mark=document.createElement('span');mark.className='pill good side';mark.textContent='Pilihan';row.append(mark)}else if(count(i)>=limit(i)){const mark=document.createElement('span');mark.className='pill warning side';mark.textContent='Cuci';row.append(mark)}root.append(row)})}
 function getGroupNames(){return [...new Set(state.items.map(x=>x.group?.trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'id'))}
@@ -108,6 +338,7 @@ function recommendations(){if(!recommendationVisible())return `<div class="notic
 function home(){const items=state.items,ready=items.filter(i=>i.status==='ready'),dirty=items.filter(i=>i.status==='dirty'),laundry=items.filter(i=>i.status==='laundry'),missing=items.filter(i=>i.status==='missing'),warn=ready.filter(i=>count(i)>=limit(i));const usedToday=new Set(state.wears.filter(w=>w.date===localDate()).map(w=>w.itemId));const groups=getGroupNames().filter(g=>/tidur|sleep/i.test(g));return `
 <div class="page-head"><div><div class="kicker">Inventaris pribadi</div><h1>Ringkasan lemari</h1><p>${niceDate(localDate())} · ${items.length} item terdata</p></div><button type="button" class="button primary small" data-action="outfit">${icon('shirt')}<span>Pakai</span></button></div>
 <div class="stats">${stat('Siap',ready.length)}${stat('Ember',dirty.length)}${stat('Laundry',laundry.length)}${stat('Hilang',missing.length)}</div>
+${outfitPresetCards()}
 ${warn.length?`<div class="alert"><strong>${warn.length} pakaian sudah mencapai batas pakai.</strong>${dueGrid(warn)}</div>`:''}
 ${state.items.some(i=>i.status==='ready')||state.outfitCompletedDate===localDate()?recommendations():''}
 ${section('Dipakai hari ini',`<button class="text-btn" data-action="outfit">+ Catat outfit</button>`)}
@@ -134,7 +365,52 @@ function detailsStatus(i){openModal('Ubah status — '+i.name,`<p class="hint">P
 function doAudit(){if(!state.items.length)return;const absent=state.items.filter(i=>!auditSelected.has(i.id));if(!confirm(`Selesaikan audit? ${auditSelected.size} ditemukan, ${absent.length} tidak ditemukan dan akan ditandai hilang.`))return;for(const i of state.items){if(!auditSelected.has(i.id))i.status='missing';else if(i.status==='missing')i.status='ready'}state.audits.unshift({id:uid(),date:localDate(),found:auditSelected.size,missing:absent.length,missingNames:absent.map(i=>i.name)});auditActive=false;auditSelected=new Set();commit(`Audit selesai: ${absent.length} belum ketemu`)}
 function downloadJSON(){const data=JSON.stringify({...state,exportedAt:new Date().toISOString()},null,2);const blob=new Blob([data],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`lemari-backup-${localDate()}.json`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);toast('Backup JSON disiapkan — simpan ke Files / iCloud')}
 function validImport(s){return s&&typeof s==='object'&&Array.isArray(s.items)&&Array.isArray(s.wears)&&Array.isArray(s.audits)&&s.items.every(i=>i&&typeof i.id==='string'&&typeof i.name==='string'&&CATS.includes(i.category)&&Object.keys(STATUSES).includes(i.status)&&(!i.photo||typeof i.photo==='string'&&i.photo.startsWith('data:image/')))&&s.wears.every(w=>w&&typeof w.itemId==='string'&&typeof w.date==='string')}
-async function handleImport(e){const file=e.target.files?.[0];if(!file)return;try{const s=JSON.parse(await file.text());if(!validImport(s))throw Error('Struktur backup tidak sesuai');if(!confirm(`Ganti SEMUA data saat ini dengan backup berisi ${s.items.length} pakaian? Sebaiknya ekspor data saat ini dulu.`))return;state={version:1,items:s.items,wears:s.wears,audits:s.audits,outfitCompletedDate:typeof s.outfitCompletedDate==='string'?s.outfitCompletedDate:null,settings:{limits:{...DEFAULT_LIMITS,...(s.settings?.limits||{})}}};recommendationSelected.clear();recommendationPositions.clear();auditActive=false;auditSelected=new Set();await save();render();toast('Backup berhasil dipulihkan')}catch(e){console.error(e);toast('Impor gagal: file JSON tidak valid')}finally{e.target.value=''}}
+async function handleImport(e){
+  const file=e.target.files?.[0];
+  if(!file)return;
+
+  try{
+    const s=JSON.parse(await file.text());
+
+    if(!validImport(s))throw Error('Struktur backup tidak sesuai');
+
+    if(!confirm(`Ganti SEMUA data saat ini dengan backup berisi ${s.items.length} pakaian? Sebaiknya ekspor data saat ini dulu.`))return;
+
+    const presets={};
+
+    if(s.outfitPresets&&typeof s.outfitPresets==='object'&&!Array.isArray(s.outfitPresets)){
+      for(const [date,ids] of Object.entries(s.outfitPresets)){
+        if(/^\d{4}-\d{2}-\d{2}$/.test(date)&&date>=localDate()&&Array.isArray(ids)){
+          presets[date]=[...new Set(ids.filter(id=>typeof id==='string'&&s.items.some(i=>i.id===id)))];
+        }
+      }
+    }
+
+    state={
+      version:1,
+      items:s.items,
+      wears:s.wears,
+      audits:s.audits,
+      outfitCompletedDate:typeof s.outfitCompletedDate==='string'?s.outfitCompletedDate:null,
+      outfitPresets:presets,
+      settings:{limits:{...DEFAULT_LIMITS,...(s.settings?.limits||{})}}
+    };
+
+    recommendationSelected.clear();
+    recommendationPositions.clear();
+    auditActive=false;
+    auditSelected=new Set();
+
+    await save();
+    render();
+    toast('Backup berhasil dipulihkan');
+  }catch(e){
+    console.error(e);
+    toast('Impor gagal: file JSON tidak valid');
+  }finally{
+    e.target.value='';
+  }
+}
 function handleAction(name,b){const id=b.dataset.id,i=id&&state.items.find(x=>x.id===id);if(name==='add')itemForm();else if(name==='edit')itemForm(id);else if(name==='status'&&i)detailsStatus(i);else if(name==='dirty'&&i)moveStatus(i,'dirty');else if(name==='outfit')outfitModal();else if(name==='wear-group')outfitModal(b.dataset.group);else if(name==='export')downloadJSON();else if(name==='import')$('#import-input')?.click();else if(name==='show-due'){filter={search:'',category:'all',status:'ready'};goto('items')}else if(name==='undo-wear'){const w=state.wears.find(x=>x.id===id);if(!w)return;if(confirm(`Batalkan pencatatan ${w.itemName||'pakaian'} pada ${niceDate(w.date)}?`)){const item=state.items.find(x=>x.id===w.itemId);if(item&&w.createdAt>=(item.resetAt||0))item.wearsSinceWash=Math.max(0,count(item)-1);state.wears=state.wears.filter(x=>x.id!==w.id);commit('Catatan dibatalkan')}}else if(name==='start-audit'){auditActive=true;auditSelected=new Set();render()}else if(name==='select-all-audit'){auditSelected=new Set(state.items.map(i=>i.id));render()}else if(name==='finish-audit')doAudit();else if(name==='reset'){if(confirm('Hapus SEMUA pakaian, riwayat, foto, dan audit? Buat backup dulu.')){if(confirm('Konfirmasi terakhir: data tidak bisa dikembalikan tanpa backup.')){state={version:1,items:[],wears:[],audits:[],outfitCompletedDate:null,settings:{limits:{...DEFAULT_LIMITS}}};recommendationSelected.clear();recommendationPositions.clear();auditActive=false;auditSelected=new Set();commit('Semua data dihapus')}}}}
 document.addEventListener('click',e=>{const laundry=e.target.closest('[data-laundry-action]');if(laundry){const action=laundry.dataset.laundryAction;if(action==='send-one'){const i=state.items.find(x=>x.id===laundry.dataset.id&&x.status==='dirty');if(!i)return;i.status='laundry';laundrySelected.delete(i.id);commit('Pakaian masuk laundry (pending)')}else if(action==='send-all'){const dirty=state.items.filter(i=>i.status==='dirty');if(!dirty.length)return;if(!confirm(`Masukkan ${dirty.length} pakaian dari ember ke laundry?`))return;dirty.forEach(i=>i.status='laundry');commit(`${dirty.length} pakaian masuk laundry (pending)`)}else if(action==='receive'){const returned=state.items.filter(i=>i.status==='laundry'&&laundrySelected.has(i.id));if(!returned.length)return toast('Centang pakaian yang sudah diterima.');if(!confirm(`Konfirmasi ${returned.length} pakaian sudah diterima dan bersih? Hitungan pakai akan menjadi 0.`))return;returned.forEach(i=>{i.status='ready';i.wearsSinceWash=0;i.resetAt=Date.now()});laundrySelected.clear();commit(`${returned.length} pakaian diterima; sisanya tetap pending`)}return}const go=e.target.closest('[data-tab-go]');if(go){goto(go.dataset.tabGo);return}const b=e.target.closest('[data-action]');if(b){handleAction(b.dataset.action,b);return}const change=e.target.closest('.bottom-nav [data-tab]');if(change)goto(change.dataset.tab)});
 document.addEventListener('change',e=>{if(e.target.matches('[data-laundry-check]')){const id=e.target.dataset.laundryCheck;if(e.target.checked)laundrySelected.add(id);else laundrySelected.delete(id);render();return}if(e.target.matches('[data-audit-check]')){if(e.target.checked)auditSelected.add(e.target.dataset.auditCheck);else auditSelected.delete(e.target.dataset.auditCheck);render()}});
